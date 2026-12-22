@@ -1,6 +1,6 @@
 # Inkling 2 Mini PoC: HF reference results
 
-TAT-QA supervised fine-tuning (SFT) and GSM8K AsyncGRPO ran on HF Jobs, on one 8× H200 node per job. The reference bundle is in the [private HF Bucket](https://huggingface.co/buckets/hf-dwarez/inkling-2-mini-poc). Training and serving measurements apply to H200. HyperPod H100 and verl were not tested here.
+TAT-QA supervised fine-tuning (SFT) and GSM8K AsyncGRPO ran on HF Jobs, on one 8× H200 node per job. The [public reference bundle](https://huggingface.co/buckets/hf-dwarez/inkling-2-mini-trl-review) contains the evidence under `trl/`. See the [experiment overview](../README.md) for the corresponding verl results.
 
 ## Setup
 
@@ -87,23 +87,9 @@ Waiting for usable rollouts dominates trainer step time. TRL drops groups whose 
 | GSM8K | GRPO LoRA | 32 | 312.03 / 366.68 | 10.54 / 20.63 | 2,770 |
 | GSM8K | GRPO LoRA | 128 | 512.96 / 1,396.86 | 12.42 / 24.22 | 7,885 |
 
-## Bundle and reproduction
+## Reproduction
 
-```bash
-hf auth login
-hf buckets sync hf://buckets/hf-dwarez/inkling-2-mini-poc ./inkling-reference
-cd inkling-reference
-shasum -a 256 -c SHA256SUMS
-```
-
-| Path | Contents |
-|---|---|
-| `recipes/` | HF Jobs launchers, Dockerfile, FSDP2 config, data preparation, trainer and evaluator code, benchmark, and metrics extraction |
-| `metrics/` | `accuracy.csv` (including TAT-QA scale scores and truncation), `serving.csv` (including requests/s), `memory.csv` (per GPU and phase), `training_summary.json`, full step CSVs, and loss/reward curves in CSV and PNG |
-| `predictions/` | Per-example predictions for base, SFT, and GRPO, with finish reasons and token usage. TAT-QA keys are question IDs; GSM8K keys are indices in the pinned test split. |
-| `adapters/` | The vLLM-ready adapter weights and configs, pinned to [SFT `a4d928f`](https://huggingface.co/hf-dwarez/inkling-2-mini-tatqa-sft-lora/tree/a4d928f6dc58940d45250f25df42a2366ad8a2aa) and [GRPO `1c585f4`](https://huggingface.co/hf-dwarez/inkling-2-mini-gsm8k-grpo-lora/tree/1c585f4f6fdc4033f988e217da72bc71cda9ed5d) |
-| `logs/` | Trainer and evaluator stdout for the jobs below |
-| `SHA256SUMS` | Checksums for every file in the bundle other than the checksum file itself |
+See [reproduction instructions](../REPRODUCE.md) for the shared evaluator, training commands and log extraction. Log paths below are relative to `trl/` in the bundle. The reference adapters are `adapters/tatqa-sft/` (commit `a4d928f`) and `adapters/gsm8k-grpo/` (commit `1c585f4`).
 
 ### Run provenance
 
@@ -116,25 +102,3 @@ shasum -a 256 -c SHA256SUMS
 | GRPO evaluation | [6b1a660a521aa6716e06e2c9](https://huggingface.co/jobs/hf-dwarez/6b1a660a521aa6716e06e2c9) | `grpo-eval.log` |
 
 The training jobs completed training and saved both adapters. Their inline evaluations failed during vLLM startup, so the accuracy and serving figures come from separate jobs with the saved adapter commits.
-
-### Regenerate the metrics locally
-
-From the downloaded bucket root:
-
-```bash
-uv run --no-project python recipes/collect_metrics.py \
-  --sft-train logs/sft-train.log --grpo-train logs/grpo-train.log \
-  --base-eval logs/base-eval.log --sft-eval logs/sft-eval.log \
-  --grpo-eval logs/grpo-eval.log --output-dir ./recomputed
-uv run --no-project recipes/plot_curves.py \
-  --sft logs/sft-train.log --grpo logs/grpo-train.log --output_dir ./recomputed
-```
-
-### Rerun on HF Jobs
-
-Run the launchers from `recipes/` with an authenticated HF CLI and `HF_TOKEN` set in the environment. The launchers default to `h200x8` and the pinned image above. The public base weights and datasets are fetched by revision; the bucket does not duplicate them.
-
-- Base accuracy and serving: `bash run_eval.sh`.
-- SFT training and evaluation: `ADAPTER_REPO=your-namespace/inkling-sft bash run_sft.sh`.
-- 100-step GRPO training and evaluation: `MAX_STEPS=100 ADAPTER_REPO=your-namespace/inkling-grpo bash run_async_grpo.sh`.
-- Evaluate a saved adapter without retraining: set `TASKS=tatqa` for SFT or `TASKS=gsm8k` for GRPO, set `ADAPTER_REPO` and `ADAPTER_REVISION` to the private repo and exact commit from the table, then run `bash run_eval.sh`. Use `recover_eval.py <job-log> <output-directory>` to extract per-example files from a new evaluation log.

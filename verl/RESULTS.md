@@ -1,6 +1,6 @@
 # Inkling 2 Mini: verl GSM8K GRPO
 
-This is the standalone verl run. Training and evaluation each ran on one HF Jobs node with eight H200 GPUs. HyperPod and H100 were not tested. The TRL reference and its bucket are separate.
+This is the standalone verl run. Training and evaluation each ran on one HF Jobs node with eight H200 GPUs. HyperPod and H100 were not tested. The [experiment overview](../README.md) compares both frameworks.
 
 ## Setup
 
@@ -24,11 +24,11 @@ This is the standalone verl run. Training and evaluation each ran on one HF Jobs
 
 Quantiles summarize the 100 logged steps. The rollout collection timer includes waiting for usable groups, not just generation. The actor update timer includes the optimizer update. The percentile rows are separate distributions and do not add up. The reward curve is for selected groups after filtering; it does not measure all generated rollouts.
 
-[Training loss and reward curves](results/training_curves.png) | [All 100 step records](results/train_steps.csv) | [Machine-readable summary](results/summary.json)
+The [public reference bundle](https://huggingface.co/buckets/hf-dwarez/inkling-2-mini-trl-review) contains `verl/results/training_curves.png`, `verl/results/train_steps.csv` and `verl/results/summary.json`. The [comparison curves](../README.md#training-curves) use selected rewards for both frameworks.
 
 ## Held-out evaluation
 
-The pinned adapter was served with vLLM on eight data-parallel GPUs for all 1,319 GSM8K test questions. Greedy decoding, `reasoning_effort: low`, 2,048 response tokens. An explicit numeric `####` final line correctly answered **1,251/1,319 (94.84%)**. The training-reward parser correctly answered **1,279/1,319 (96.97%)**. Thirty responses lacked a valid final line; one hit the output cap. [Per-example outputs](results/gsm8k-test.json) include both correctness flags, finish reasons and token usage.
+The pinned adapter was served with vLLM on eight data-parallel GPUs for all 1,319 GSM8K test questions. Greedy decoding, `reasoning_effort: low`, 2,048 response tokens. An explicit numeric `####` final line correctly answered **1,251/1,319 (94.84%)**. The training-reward parser correctly answered **1,279/1,319 (96.97%)**. Thirty responses lacked a valid final line; one hit the output cap. Per-example outputs in `verl/results/gsm8k-test.json` include both correctness flags, finish reasons and token usage.
 
 ### Fixed-length serving
 
@@ -43,14 +43,7 @@ Held-out prompts, 256 generated tokens with EOS ignored. TTFT is time to first t
 
 ## Reproduction
 
-- Training: [HF Job](https://huggingface.co/jobs/hf-dwarez/6b1b60d71d2c2e31c0b40ccd), [log](logs/train-6b1b60d71d2c2e31c0b40ccd.log). With `HF_TOKEN` set, run `MAX_STEPS=100 ADAPTER_REPO=your-namespace/inkling-verl-grpo bash run.sh` to train and save to a private adapter repo.
-- Evaluation: [HF Job](https://huggingface.co/jobs/hf-dwarez/6b1b77ae1d2c2e31c0b474d5), [log](logs/eval-6b1b77ae1d2c2e31c0b474d5.log), [private adapter `8dac606`](https://huggingface.co/hf-dwarez/inkling-2-mini-verl-gsm8k-grpo-lora/tree/8dac6060f2255bb5ac566a17b9d83c4eb89e807d). Run `TASKS=gsm8k ADAPTER_REPO=hf-dwarez/inkling-2-mini-verl-gsm8k-grpo-lora ADAPTER_REVISION=8dac6060f2255bb5ac566a17b9d83c4eb89e807d bash eval/run_eval.sh` to evaluate the saved adapter without retraining.
+See [reproduction instructions](../REPRODUCE.md) for the shared evaluator, training commands and log extraction. The reference adapter is in `verl/adapters/gsm8k-grpo/` (commit `8dac606`).
 
-Regenerate the metrics and curves from this directory:
-
-```bash
-uv run --no-project python collect_metrics.py logs/train-6b1b60d71d2c2e31c0b40ccd.log results \
-  --eval-log logs/eval-6b1b77ae1d2c2e31c0b474d5.log
-uv run --no-project python eval/recover_eval.py logs/eval-6b1b77ae1d2c2e31c0b474d5.log results
-uv run --no-project plot_curves.py results/train_steps.csv results/training_curves.png
-```
+- [Training job](https://huggingface.co/jobs/hf-dwarez/6b1b60d71d2c2e31c0b40ccd): `verl/logs/train-6b1b60d71d2c2e31c0b40ccd.log` in the bundle.
+- [Evaluation job](https://huggingface.co/jobs/hf-dwarez/6b1b77ae1d2c2e31c0b474d5): `verl/logs/eval-6b1b77ae1d2c2e31c0b474d5.log` in the bundle.

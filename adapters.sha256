@@ -1,0 +1,8 @@
+f4433e9ad79a2ca64085ab0fc91a8f7c77a0af3f5f18b1290a515bb13ef74a79  ./trl/adapters/gsm8k-grpo/adapter_config.json
+f2d11c6db712e5a1e1958ce26e1321ce450617e71a4afe5ea51063e765197c77  ./trl/adapters/gsm8k-grpo/adapter_model.safetensors
+f4433e9ad79a2ca64085ab0fc91a8f7c77a0af3f5f18b1290a515bb13ef74a79  ./trl/adapters/tatqa-sft/adapter_config.json
+d1052fcfad2d8eed821ba67dd661fffc0c40cce585518b970727db8b4912542b  ./trl/adapters/tatqa-sft/adapter_model.safetensors
+3b45abb92bb97b95b1a04419fb0e3f24fb4144926ff1de2f5d35e05bdc62c31e  ./verl/adapters/gsm8k-grpo/adapter_config.json
+9fd9eeefaef2e83d9c9e7eececc63c645c2954d57a2a2a56417dd4673bb04e94  ./verl/adapters/gsm8k-grpo/adapter_model.safetensors
+3b45abb92bb97b95b1a04419fb0e3f24fb4144926ff1de2f5d35e05bdc62c31e  ./verl/adapters/tatqa-sft/adapter_config.json
+e1a0dbfb9a486075c94fd6ee9441e54453f221725877bcb5ea2ee7a2d5334783  ./verl/adapters/tatqa-sft/adapter_model.safetensors

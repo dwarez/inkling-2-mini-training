@@ -28,8 +28,9 @@ Eight data-parallel vLLM replicas, held-out TAT-QA prompts, fixed 256 generated 
 | 32 | 310.33 / 429.32 | 10.63 / 13.29 | 2,712.71 |
 | 128 | 431.85 / 587.70 | 13.24 / 20.55 | 8,550.01 |
 
-## Artifacts
+## Reproduction
 
-- [Training job](https://huggingface.co/jobs/hf-dwarez/6b1b80667e960a4a6336b402), [training log](logs/sft-train-6b1b80667e960a4a6336b402.log), [launcher](run_sft.sh).
-- [Evaluation job](https://huggingface.co/jobs/hf-dwarez/6b1b8b8c1d2c2e31c0b4e478), [evaluation log](logs/sft-eval-6b1b8b8c1d2c2e31c0b4e478.log), [per-example outputs](results/tatqa-sft/).
-- [Private adapter at `2fa2c43`](https://huggingface.co/hf-dwarez/inkling-2-mini-verl-tatqa-sft-lora/tree/2fa2c439affa4dd7e6bdcdcf7f2e16348db811a7).
+See [reproduction instructions](../REPRODUCE.md) for the shared evaluator, training commands and log extraction. The [public reference bundle](https://huggingface.co/buckets/hf-dwarez/inkling-2-mini-trl-review) contains the adapter in `verl/adapters/tatqa-sft/` (commit `2fa2c43`) and per-example outputs in `verl/results/tatqa-sft/`. The [loss series](../curves/sft.csv) includes all 104 updates.
+
+- [Training job](https://huggingface.co/jobs/hf-dwarez/6b1b80667e960a4a6336b402): `verl/logs/sft-train-6b1b80667e960a4a6336b402.log` in the bundle.
+- [Evaluation job](https://huggingface.co/jobs/hf-dwarez/6b1b8b8c1d2c2e31c0b4e478): `verl/logs/sft-eval-6b1b8b8c1d2c2e31c0b4e478.log` in the bundle.
