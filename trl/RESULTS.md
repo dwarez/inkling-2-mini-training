@@ -1,6 +1,6 @@
 # Inkling 2 Mini PoC: HF reference results
 
-TAT-QA supervised fine-tuning (SFT) and GSM8K AsyncGRPO ran on HF Jobs, on one 8× H200 node per job. The [public reference bundle](https://huggingface.co/buckets/hf-dwarez/inkling-2-mini-trl-review) contains the evidence under `trl/`. See the [experiment overview](../README.md) for the corresponding verl results.
+TAT-QA supervised fine-tuning (SFT) and GSM8K AsyncGRPO ran on HF Jobs, on one 8× H200 node per job. The [public reference bundle](https://huggingface.co/buckets/hf-dwarez/inkling-2-mini-trl-review) contains the original runs under `trl/`. The [3,648-token follow-up](results/3648/) is stored separately. See the [experiment overview](../README.md) for the corresponding verl results.
 
 ## Setup
 
@@ -28,16 +28,18 @@ The SFT adapter scores about the same at either cap. Most of the gap to the base
 | Model | Final-answer accuracy | Training-reward parser accuracy | Missing valid final-answer line |
 |---|---:|---:|---:|
 | Base | 94.47% | 96.66% | 33 / 1,319 |
-| GRPO LoRA | 94.62% | 96.97% | 34 / 1,319 |
+| GRPO LoRA, 3,648 tokens/row | 94.31% | 96.74% | 35 / 1,319 |
+| GRPO LoRA, 8,192 tokens/row | 94.62% | 96.97% | 34 / 1,319 |
 
-Final-answer accuracy requires a numeric `####` line at the end. Across the same 1,319 test questions, GRPO corrected 13 and regressed 11 under this rule, a net gain of two answers. The training-reward parser gave a net gain of four.
+Final-answer accuracy requires a numeric `####` line at the end. Across the same 1,319 test questions, the smaller run corrected 10 and regressed 12 relative to the base. The larger run corrected 13 and regressed 11 under this rule, a net gain of two answers. The training-reward parser gave a net gain of one for the smaller run and four for the larger run.
 
 ## Training performance
 
 | Recipe | Optimizer steps | Trainer wall time | Steps/s | Token throughput | Sampled peak GPU memory |
 |---|---:|---:|---:|---|---|
 | TAT-QA SFT | 104 | 1,727 s | 0.060 | 5,043 non-padding tok/s (8.709M tokens) | 95,659 MiB |
-| GSM8K AsyncGRPO | 100 | 7,039 s | 0.014 | 848 packed forward tok/s (5.969M tokens); 830 loss-bearing tok/s (~5.846M tokens) | 70,717 MiB trainer / 141,105 MiB rollout server |
+| GSM8K AsyncGRPO, 3,648 tokens/row | 100 | 2,771 s | 0.036 | 850 packed forward tok/s (2.356M tokens); 814 loss-bearing tok/s (~2.255M tokens) | 70,719 MiB trainer / 137,213 MiB rollout server |
+| GSM8K AsyncGRPO, 8,192 tokens/row | 100 | 7,039 s | 0.014 | 848 packed forward tok/s (5.969M tokens); 830 loss-bearing tok/s (~5.846M tokens) | 70,717 MiB trainer / 141,105 MiB rollout server |
 
 Trainer wall time excludes server startup, model loading, adapter upload, and evaluation. Memory is the maximum observed across the relevant GPUs at one-second intervals. For GRPO, packed forward tokens count positions processed after prefix sharing; loss-bearing tokens count completion positions used in the training objective. The run-wide loss-bearing rate sums the logged per-step counts and divides by trainer wall time. vLLM's KV cache reservation is included in the rollout server peak. No GPU utilization or kernel traces were retained.
 
@@ -46,6 +48,8 @@ Trainer wall time excludes server startup, model loading, adapter upload, and ev
 The trainer reports 7.65 examples/s and a mean training loss of 0.2023 for the epoch. Logged loss fell from 1.332 at step 5 to 0.07297 at step 100. The bucket includes the loss curve and all 20 logging records (one per five steps), with cumulative non-padding tokens, gradient norm, learning rate, entropy, and token accuracy. This run did not log per-step timing.
 
 ### AsyncGRPO
+
+The [smaller run](results/3648/steps.csv) averaged 29.73 samples per update. Median step time was 24.79 s, including a median 20.00 s waiting for rollouts. Median forward and backward time was 3.95 s and median synchronization time was 0.70 s. The table and analysis below refer to the original 8,192-token run.
 
 | Metric | p05 | p50 | p95 |
 |---|---:|---:|---:|
@@ -66,7 +70,7 @@ Waiting for usable rollouts dominates trainer step time. TRL drops groups whose 
 
 ## Serving performance
 
-`vllm bench serve` runs on held-out prompts with a fixed 256-token generation and ignores EOS. TTFT and ITL are time to first token and inter-token latency. These are fixed-length serving measurements, not time to a correct answer. Observed peak GPU memory was 128,781 MiB for base, 128,759 MiB for SFT and 127,759 MiB for GRPO, including vLLM's KV cache reservation.
+`vllm bench serve` runs on held-out prompts with a fixed 256-token generation and ignores EOS. TTFT and ITL are time to first token and inter-token latency. These are fixed-length serving measurements, not time to a correct answer. Observed peak GPU memory was 128,781 MiB for base, 128,759 MiB for SFT, 127,675 MiB for the smaller GRPO run and 127,759 MiB for the larger GRPO run, including vLLM's KV cache reservation.
 
 | Task | Model | Concurrency | TTFT p50 / p95 (ms) | ITL p50 / p95 (ms) | Output tok/s |
 |---|---|---:|---:|---:|---:|
@@ -82,10 +86,14 @@ Waiting for usable rollouts dominates trainer step time. TRL drops groups whose 
 | GSM8K | Base | 8 | 80.08 / 433.33 | 7.38 / 14.63 | 1,020 |
 | GSM8K | Base | 32 | 194.92 / 217.18 | 8.51 / 16.61 | 3,537 |
 | GSM8K | Base | 128 | 260.33 / 317.30 | 11.53 / 21.98 | 10,385 |
-| GSM8K | GRPO LoRA | 1 | 53.61 / 60.13 | 8.49 / 16.96 | 115 |
-| GSM8K | GRPO LoRA | 8 | 93.49 / 217.47 | 9.36 / 18.62 | 812 |
-| GSM8K | GRPO LoRA | 32 | 312.03 / 366.68 | 10.54 / 20.63 | 2,770 |
-| GSM8K | GRPO LoRA | 128 | 512.96 / 1,396.86 | 12.42 / 24.22 | 7,885 |
+| GSM8K | GRPO 3,648 | 1 | 54.00 / 60.51 | 8.49 / 16.96 | 114 |
+| GSM8K | GRPO 3,648 | 8 | 87.11 / 443.34 | 9.34 / 18.56 | 809 |
+| GSM8K | GRPO 3,648 | 32 | 293.62 / 376.12 | 10.53 / 20.63 | 2,775 |
+| GSM8K | GRPO 3,648 | 128 | 591.10 / 2,425.07 | 12.15 / 23.80 | 8,262 |
+| GSM8K | GRPO 8,192 | 1 | 53.61 / 60.13 | 8.49 / 16.96 | 115 |
+| GSM8K | GRPO 8,192 | 8 | 93.49 / 217.47 | 9.36 / 18.62 | 812 |
+| GSM8K | GRPO 8,192 | 32 | 312.03 / 366.68 | 10.54 / 20.63 | 2,770 |
+| GSM8K | GRPO 8,192 | 128 | 512.96 / 1,396.86 | 12.42 / 24.22 | 7,885 |
 
 ## Reproduction
 
@@ -101,4 +109,6 @@ See [reproduction instructions](../REPRODUCE.md) for the shared evaluator, train
 | GRPO training | [6b1a0b9e27757469b9713255](https://huggingface.co/jobs/hf-dwarez/6b1a0b9e27757469b9713255) | `grpo-train.log` |
 | GRPO evaluation | [6b1a660a521aa6716e06e2c9](https://huggingface.co/jobs/hf-dwarez/6b1a660a521aa6716e06e2c9) | `grpo-eval.log` |
 
-The training jobs completed training and saved both adapters. Their inline evaluations failed during vLLM startup, so the accuracy and serving figures come from separate jobs with the saved adapter commits.
+The original training jobs completed training and saved both adapters. Their inline evaluations failed during vLLM startup, so the accuracy and serving figures come from separate jobs with the saved adapter commits.
+
+The 3,648-token [training job](https://huggingface.co/jobs/hf-dwarez/6b2a6a7b1ba84414f28a8d0a) saved adapter revision `e2de38f2b266ee65cc6daadb80eb57d0c30bb0ea`. The [evaluation job](https://huggingface.co/jobs/hf-dwarez/6b2a78d9b24e6835cb5f8922) used that revision for the [accuracy and serving sweep](results/3648/eval.json).

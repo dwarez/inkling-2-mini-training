@@ -12,6 +12,17 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 
+FOLLOWUP = Path(__file__).parent / "trl/results/3648"
+SMALL = "TRL ~30"
+LARGE = "TRL ~79"
+STYLES = {
+    "Base": ("#c6cbc6", "^"),
+    "TRL": ("#80bff0", "o"),
+    SMALL: ("#80bff0", "o"),
+    "verl": ("#d5b866", "s"),
+    LARGE: ("#b39adc", "D"),
+}
+
 
 def records(path):
     with path.open(newline="") as source:
@@ -29,7 +40,8 @@ def sft_loss(root):
 
 def grpo_steps(root):
     for framework, path, timer, reward in (
-        ("TRL", "trl/metrics/grpo_steps.csv", "perf/step_s", "reward_trained"),
+        (SMALL, FOLLOWUP / "steps.csv", "perf/step_s", "reward_trained"),
+        (LARGE, "trl/metrics/grpo_steps.csv", "perf/step_s", "reward_trained"),
         (
             "verl",
             "verl/results/train_steps.csv",
@@ -42,7 +54,7 @@ def grpo_steps(root):
             step = int(row["step"])
             if step > 1:
                 elapsed += float(row[timer])
-            trl = framework == "TRL"
+            trl = framework != "verl"
             if trl:
                 samples = int(float(row["batch/samples_per_step"]))
             else:
@@ -73,8 +85,13 @@ def serving_points(root):
     summary = json.loads((root / "verl/results/summary.json").read_text())
     points = {}
     for row in records(root / "trl/metrics/serving.csv"):
-        framework = "Base" if row["arm"] == "base" else "TRL"
+        framework = {"base": "Base", "sft": "TRL", "grpo": LARGE}[row["arm"]]
         points.setdefault((row["task"], framework), []).append(row)
+    points["gsm8k", SMALL] = [
+        row
+        for row in json.loads((FOLLOWUP / "eval.json").read_text())
+        if "bench" in row
+    ]
     for row in summary["evaluation"]["serving"]:
         points.setdefault((row["task"], "verl"), []).append(row)
     for line in log.read_text().splitlines():
@@ -83,7 +100,12 @@ def serving_points(root):
             points.setdefault((row["task"], "verl"), []).append(row)
 
     for task in ("tatqa", "gsm8k"):
-        for framework in ("Base", "TRL", "verl"):
+        frameworks = (
+            ("Base", "TRL", "verl")
+            if task == "tatqa"
+            else ("Base", SMALL, "verl", LARGE)
+        )
+        for framework in frameworks:
             series = sorted(
                 points[task, framework], key=lambda r: int(r["concurrency"])
             )
@@ -137,11 +159,7 @@ def panel(ax, rows, title, x, y):
         color="#adb5ae",
         labelpad=8,
     )
-    for framework, color, marker in (
-        ("Base", "#c6cbc6", "^"),
-        ("TRL", "#80bff0", "o"),
-        ("verl", "#d5b866", "s"),
-    ):
+    for framework, (color, marker) in STYLES.items():
         series = [r for r in rows if r["framework"] == framework and r[y] is not None]
         if not series:
             continue
@@ -155,7 +173,7 @@ def panel(ax, rows, title, x, y):
             marker=marker,
             markersize=4,
             markevery=1 if len(series) <= 20 else 10,
-            linestyle="--" if framework == "Base" else "-",
+            linestyle="--" if framework in ("Base", LARGE) else "-",
         )
     if x == "concurrency":
         ax.set_xscale("log", base=2)
@@ -179,16 +197,109 @@ def figure(path, title, panels):
     for ax, args in zip(axes.flat, panels, strict=True):
         panel(ax, *args)
     fig.text(0.075, 1 - 0.12 / height, title, fontsize=16, color="#f0f2ef")
+    handles = {line.get_label(): line for ax in axes.flat for line in ax.lines}
     fig.legend(
-        *axes[0, 0].get_legend_handles_labels(),
+        handles.values(),
+        handles.keys(),
         loc="upper right",
         bbox_to_anchor=(0.98, 1 - 0.034 / height),
-        ncols=3,
+        ncols=len(handles),
+        columnspacing=1.1,
+        handlelength=1.6,
         frameon=False,
         labelcolor="#f0f2ef",
-        fontsize=12,
+        fontsize=10,
     )
     fig.savefig(path, dpi=140)
+    plt.close(fig)
+
+
+def memory_figure(root, output):
+    trace = records(FOLLOWUP / "memory.csv")
+    (capacity,) = {int(row["capacity_mib"]) for row in trace}
+    reference = records(root / "trl/metrics/memory.csv")
+    (log,) = (root / "verl/logs").glob("sft-train-*.log")
+    (sft,) = (
+        json.loads(line)
+        for line in log.read_text().splitlines()
+        if line.startswith('{"phase": "train"')
+    )
+    verl = json.loads((root / "verl/results/summary.json").read_text())["training"][
+        "memory"
+    ]["per_gpu_mib"]
+    peaks = []
+    for row in reference:
+        if row["phase"] == "train":
+            role = "SFT" if row["arm"] == "sft" else row["role"]
+            peaks.append(
+                (role, "TRL" if role == "SFT" else LARGE, int(row["sampled_peak_mib"]))
+            )
+    peaks.append(("SFT", "verl", sft["peak_gpu_memory_mib"]))
+    for gpu in range(8):
+        peaks.append(("trainer" if gpu < 4 else "rollout", "verl", verl[str(gpu)]))
+    fig, (left, right) = plt.subplots(1, 2, figsize=(13, 4.8), facecolor="#0e100f")
+    fig.subplots_adjust(left=0.16, right=0.97, top=0.81, bottom=0.16, wspace=0.23)
+    for ax in (left, right):
+        ax.set_facecolor("#141815")
+        ax.spines[:].set_color("#424943")
+        ax.tick_params(colors="#c6cbc6", length=0, pad=6)
+    for role, indices, color in (
+        ("trainer", range(4, 8), "#80bff0"),
+        ("rollout", range(4), "#d5b866"),
+    ):
+        values = [max(int(row[f"gpu{i}_mib"]) for i in indices) for row in trace]
+        peaks.append((role, SMALL, max(values)))
+        right.plot(
+            [int(row["sample"]) / 60 for row in trace],
+            [100 * v / capacity for v in values],
+            label=role,
+            color=color,
+            linewidth=1.5,
+        )
+    right.legend(
+        loc="lower left",
+        ncols=2,
+        facecolor="#141815",
+        framealpha=1,
+        edgecolor="#424943",
+        labelcolor="#f0f2ef",
+    )
+    right.set_ylim(0, 103)
+    right.set_yticks(range(0, 101, 20), labels=[f"{x}%" for x in range(0, 101, 20)])
+    right.set_xlabel(
+        "Minutes since monitoring began (approx.)", color="#adb5ae", labelpad=8
+    )
+    right.set_title("TRL ~30: busiest GPU by role", loc="left", pad=12, color="#f0f2ef")
+    rows = []
+    for role in ("SFT", "trainer", "rollout"):
+        for framework in STYLES:
+            values = [v for r, f, v in peaks if (r, f) == (role, framework)]
+            if not values:
+                continue
+            peak = max(values)
+            pct = round(100 * peak / capacity, 1)
+            rows.append(
+                {
+                    "role": role,
+                    "framework": framework,
+                    "peak_mib": peak,
+                    "reference_mib": capacity,
+                    "pct": pct,
+                }
+            )
+            left.barh(len(rows), pct, color=STYLES[framework][0], height=0.62)
+            left.text(pct + 1, len(rows), f"{pct:.1f}%", va="center", color="#f0f2ef")
+    export(output / "memory.csv", rows)
+    left.set_yticks(
+        range(1, len(rows) + 1),
+        labels=[f"{r['role']} / {r['framework']}" for r in rows],
+    )
+    left.invert_yaxis()
+    left.set_xlim(0, 114)
+    left.set_title("Peak on any one GPU by role", loc="left", pad=12, color="#f0f2ef")
+    left.set_xlabel(f"Share of {capacity:,} MiB (%)", color="#adb5ae", labelpad=8)
+    fig.text(0.05, 0.92, "H200 memory during training", fontsize=16, color="#f0f2ef")
+    fig.savefig(output / "memory.png", dpi=140)
     plt.close(fig)
 
 
@@ -202,11 +313,12 @@ def main():
     grpo = list(grpo_steps(args.bundle))
     serving = list(serving_points(args.bundle))
     check_steps(sft, {"TRL": range(5, 101, 5), "verl": range(1, 105)})
-    check_steps(grpo, {f: range(1, 101) for f in ("TRL", "verl")})
+    check_steps(grpo, {f: range(1, 101) for f in (SMALL, "verl", LARGE)})
     export(args.output / "sft.csv", sft)
     export(args.output / "grpo.csv", grpo)
     export(args.output / "serving.csv", serving)
     plt.rcParams.update({"font.family": "DejaVu Sans Mono", "font.size": 10})
+    memory_figure(args.bundle, args.output)
     figure(
         args.output / "convergence.png",
         "Inkling 2 Mini training on 8× H200",

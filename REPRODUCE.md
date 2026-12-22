@@ -4,7 +4,7 @@ Run commands from the repository root with Bash, `uv` and the `hf` CLI (`hugging
 
 ## Inspect the reference without GPUs
 
-Download the [public bundle](https://huggingface.co/buckets/hf-dwarez/inkling-2-mini-trl-review) into a new directory. Its root manifest covers 90 files, including all four adapter configurations and weight files. Use the launchers in this checkout, not the historical copies in the bundle.
+Download the [public bundle](https://huggingface.co/buckets/hf-dwarez/inkling-2-mini-trl-review) into a new directory. Its root manifest covers 90 files, including the four original adapters. The smaller TRL GRPO run is a later experiment. Its [metrics](trl/results/3648/) are in this repository, and its weights are not in the bundle. Use the launchers in this checkout, not the historical copies in the bundle.
 
 ```bash
 hf buckets sync hf://buckets/hf-dwarez/inkling-2-mini-trl-review ../inkling-reference
@@ -12,7 +12,7 @@ hf buckets sync hf://buckets/hf-dwarez/inkling-2-mini-trl-review ../inkling-refe
 uv run plot_convergence.py ../inkling-reference --output ../inkling-curves
 ```
 
-The plotter reads TRL's step and serving CSVs, verl's `results/train_steps.csv` and `results/summary.json`, and the two verl SFT logs. It checks the optimizer steps and all four serving loads for each task and model. The output contains `convergence.png`, `grpo.png`, `serving.png` and the corresponding data in `sft.csv`, `grpo.csv` and `serving.csv`. See [training curves](README.md#training-curves) for the time origin and reward populations.
+The plotter combines the bundle's TRL step, memory and serving CSVs, verl's `results/train_steps.csv` and `results/summary.json`, and both verl SFT logs with the local `trl/results/3648/` files. It checks the optimizer steps and all four serving loads for each task and model. The output contains `convergence.png`, `grpo.png`, `memory.png`, `serving.png` and the corresponding data in `sft.csv`, `grpo.csv`, `memory.csv` and `serving.csv`. See [training curves](README.md#training-curves) for the time origin and reward populations.
 
 To regenerate the source metrics from the raw logs:
 
@@ -66,6 +66,8 @@ env ADAPTER_REPO=your-namespace/inkling-verl-sft bash verl/run_sft.sh
 env MAX_STEPS=100 ADAPTER_REPO=your-namespace/inkling-trl-grpo bash trl/run_async_grpo.sh
 env MAX_STEPS=100 ADAPTER_REPO=your-namespace/inkling-verl-grpo bash verl/run.sh
 ```
+
+The TRL GRPO command defaults to the original 8,192-token row budget inherited from the rollout server. To reproduce the smaller run in a separate checkout, add `token_budget=3648,` to `AsyncGRPOConfig` immediately after `gradient_accumulation_steps=2,` in [the trainer](trl/grpo_gsm8k_async.py). Keep `max_completion_length=2048` and the server context unchanged. Use a fresh `ADAPTER_REPO` for training and the same destination for evaluation. This reproduces the training settings; the standard memory sampler retains peaks only, while the follow-up also retained a [one-second trace](trl/results/3648/memory.csv).
 
 Training ends after upload. The original TRL jobs saved their adapters but failed during inline vLLM startup. The published scores came from separate evaluation jobs. Use the same two-stage procedure for both frameworks. See the [Ray startup limitation](README.md#attempt-to-match-grpo-batch-sizes) before rerunning verl GRPO.
 

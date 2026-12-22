@@ -1,26 +1,49 @@
 # Inkling 2 Mini training with TRL and verl
 
-We trained four independent LoRA adapters for [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) on HF Jobs to give the SageMaker HyperPod team reference runs for two workloads. TAT-QA tests supervised fine-tuning (SFT) on financial tables and text. GSM8K tests single-turn reinforcement learning with asynchronous GRPO on math word problems.
+We trained five independent LoRA adapters for [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) on HF Jobs to give the SageMaker HyperPod team reference runs for two workloads. TAT-QA tests supervised fine-tuning (SFT) on financial tables and text. GSM8K tests single-turn reinforcement learning with asynchronous GRPO on math word problems.
 
-**Both frameworks reached similar held-out scores.** TRL finished the SFT epoch sooner. For GRPO, verl finished 100 updates sooner, while TRL trained on 7,884 samples compared with 3,200 for verl. Our [attempt to match the batch sizes](#attempt-to-match-grpo-batch-sizes) stalled before training, so the timings cannot establish which framework is faster at equal work.
+**At roughly 30 training samples per GRPO update, TRL completed 100 updates in 46.2 minutes versus 83.2 minutes for verl.** TRL used 7.1% fewer samples and answered seven fewer GSM8K questions correctly. At the higher budget, TRL averaged 78.84 samples per update. The corresponding verl run stalled before training, so only TRL has a result at that size.
 
-[Reproduction guide](REPRODUCE.md) | [Training curves](#training-curves) | [GRPO timing](#grpo-batch-size-and-timing) | [Serving curves](#serving-under-load) | [HyperPod scope](#hyperpod-scope)
+[Reproduction guide](REPRODUCE.md) | [Training curves](#training-curves) | [GRPO timing](#grpo-batch-size-and-timing) | [GPU memory](#gpu-memory) | [Serving](#serving-under-load) | [HyperPod scope](#hyperpod-scope)
 
 ## Reference results
 
+### GRPO on GSM8K: about 30 samples per update
+
+We kept the completed verl run at four groups of eight responses. To get closer to its sample count, we reduced TRL's packing budget from 8,192 to 3,648 tokens per row. The 2,048-token response limit, eight responses per prompt, optimizer settings, hardware and 100-update schedule stayed the same. No responses exceeded the new packing budget. The trainer separately logged two stale samples dropped. See the [run metrics](trl/results/3648/) and [reproduction instructions](REPRODUCE.md#train-a-new-adapter).
+
+| Measurement | TRL, 3,648 tokens per row | verl, 32 responses per update |
+|---|---:|---:|
+| Mean training samples per update | 29.73 | 32 |
+| Total training samples | 2,973 | 3,200 |
+| Training time | **46.2 min** | 83.2 min |
+| Selected samples per training second | 1.07 | 0.64 |
+| Strict final-answer accuracy | 94.31% (1,244/1,319) | **94.84% (1,251/1,319)** |
+| Training reward parser accuracy | 96.74% | 96.97% |
+
+TRL took **44.5% less training time** on the two runs' respective timers. The workloads are closer in sample count, but they still differ in sequence length, packing and token accounting. The timers measure training only, excluding job scheduling, environment setup and evaluation.
+
+### GRPO on GSM8K: about 80 samples per update
+
+| Run | Samples/update | Total samples | Training time | Strict accuracy | Reward parser |
+|---|---:|---:|---:|---:|---:|
+| TRL, 8,192 tokens per row | 78.84 | 7,884 | 117.3 min | 94.62% (1,248/1,319) | 96.97% |
+| verl, 80 responses targeted | No completed update | | | | |
+
+The larger TRL run consumed 2.65 times as many samples as the smaller one (1.12 selected samples/s versus 1.07) and answered four more test questions correctly. The [verl follow-up](#attempt-to-match-grpo-batch-sizes) stalled at Ray startup in all three attempts. There is no higher-budget verl curve.
+
+**Scoring.** The base scored 94.47% with the strict scorer and 96.66% with the training reward parser. The strict scorer requires a numeric `####` line at the end. The training reward falls back to the last number if no marked number is found.
+
+**Evaluation replay.** We evaluated the **larger** TRL adapter twice with the same weights, prompt set and greedy decoding. The repeat scored 1,246 strict answers (94.47%) versus the original 1,248 (94.62%). Ten previously incorrect answers became correct and twelve changed in the other direction. The tables and plots retain the original run. With a single training run per setting and some variation on replay, the accuracy gaps are descriptive.
+
+### SFT on TAT-QA
+
 | Measurement | Base | TRL | verl |
 |---|---:|---:|---:|
-| TAT-QA SFT, 104 updates | | 28.8 min | 45.4 min |
-| TAT-QA test exact match / F1, 4,096-token cap | 64.40 / 72.95 | 66.33 / 74.48 | 66.09 / 74.31 |
-| GSM8K GRPO, 100 updates | | 117.3 min | 83.2 min |
-| GSM8K test accuracy, strict final answer | 94.47% | 94.62% | 94.84% |
-| GSM8K test accuracy, training reward parser | 96.66% | 96.97% | 96.97% |
+| Training time, 104 updates | | 28.8 min | 45.4 min |
+| Test exact match / F1, 4,096-token cap | 64.40 / 72.95 | 66.33 / 74.48 | 66.09 / 74.31 |
 
-**TAT-QA.** Both adapters learned to return the answer and scale as short JSON. With a 256-token limit, the base hit the cap on 893 of 1,663 test questions and scored 36.02% exact match. At 4,096 tokens, it hit the cap only six times. Neither adapter hit either cap. The longer budget gives a clearer picture of the accuracy gain once truncation is rare.
-
-**GSM8K.** The strict scorer requires a numeric `####` line at the end. The training reward falls back to the last number if no marked number is found. The two adapters differed by three strict answers out of 1,319 and tied under the training parser.
-
-**Evaluation replay.** We repeated the full GSM8K evaluation with the same TRL adapter, model revision, test prompts and greedy decoding. The adapter weights and configuration matched the original checksums. The replay scored 1,246 correct (94.47%) versus the original 1,248 (94.62%): ten previously incorrect answers became correct and twelve changed in the other direction. The training parser scored 96.66% on the replay. The table retains the original runs. Given the variation between evaluations, we would not rank the frameworks by these small accuracy differences.
+Both adapters learned to return the answer and scale as short JSON. With a 256-token limit, the base hit the cap on 893 of 1,663 test questions and scored 36.02% exact match. At 4,096 tokens, it hit the cap only six times. Neither adapter hit either cap. The longer budget gives a clearer picture of the accuracy gain once truncation is rare.
 
 ## Recipes and setup
 
@@ -35,10 +58,12 @@ For SFT, both recipes processed about 8.71M non-padding tokens. TRL reported **5
 
 ## Training curves
 
+In the plots, **TRL ~30** and **TRL ~79** refer to the observed mean training samples per GRPO update, rounded for readability. **verl** always refers to the completed 32-response GRPO run or the corresponding SFT run.
+
 ![TAT-QA loss, GSM8K selected reward by step and elapsed time, and cumulative training samples](curves/convergence.png)
 
 - [SFT loss](curves/sft.csv) falls rapidly in both runs. TRL logged every five updates through step 100. verl logged every update through step 104. Each point therefore covers a different interval.
-- [GRPO reward](curves/grpo.csv) fluctuates throughout training. We plot TRL `reward_trained` and verl `critic/rewards/mean` because both cover responses selected for training. TRL's separate `reward` metric includes discarded groups. Its median was 0.968, compared with 0.632 on selected responses. Neither series measures held-out accuracy.
+- [GRPO reward](curves/grpo.csv) fluctuates throughout training. We plot TRL `reward_trained` and verl `critic/rewards/mean` because both cover responses selected for training. TRL's separate `reward` metric includes discarded groups. For TRL ~30, the median reward was 0.966 across scored responses and 0.602 on selected responses. For TRL ~79, the corresponding values were 0.968 and 0.632. Neither series measures held-out accuracy.
 - Elapsed time starts at the end of update 1, whose samples already count toward the total. TRL has no first-step duration, so both axes sum the respective step timers from update 2. They exclude startup and differ from the run timers in the results table.
 
 ## GRPO batch size and timing
@@ -47,21 +72,20 @@ Four GPUs trained the adapter while four generated responses with vLLM. Both rec
 
 ![GRPO samples per update, optimizer step duration, rollout wait or collection time, and adapter synchronization time](curves/grpo.png)
 
-| Measurement | TRL AsyncGRPO | verl V1 separate_async |
-|---|---:|---:|
-| Training samples per update | 45–119, mean 78.84 | 32 fixed |
-| Total selected samples | 7,884 | 3,200 |
-| Median step time | 66.28 s | 46.26 s |
-| Median rollout wait / collection | 58.08 s | 29.48 s |
-| Median adapter sync | 1.05 s | 1.15 s |
+| Measurement | TRL ~30 | verl 32 | TRL ~79 |
+|---|---:|---:|---:|
+| Samples per update | 10–56 | 32 fixed | 45–119 |
+| Median step time | 24.79 s | 46.26 s | 66.28 s |
+| Median rollout wait / collection | 20.00 s | 29.48 s | 58.08 s |
+| Median adapter sync | 0.70 s | 1.15 s | 1.05 s |
 
-TRL packs responses into a token budget, so shorter sequences can allow more samples in an update. verl used four selected groups of eight. In TRL, the median fraction of groups discarded for tied rewards was 96.6%. Waiting for usable rollouts accounted for most of its step time. The verl collection timer has different boundaries. The [per-step CSV](curves/grpo.csv) leaves TRL's first step duration blank.
+TRL fills a token budget, so more short responses can fit in one update. Reducing the budget cut median time waiting for usable rollouts from 58.08 to 20.00 seconds. The median fraction of groups discarded for tied rewards stayed high at both budgets (96.2% and 96.6% for the smaller and larger runs). The verl collection timer has different boundaries. The [per-step CSV](curves/grpo.csv) leaves both TRL first-step durations blank.
 
-The reports also use different token counters. TRL measured 830 completion tokens contributing to the loss per second. verl measured 562 selected prompt and completion tokens per second. Comparing those rates directly would mix different units.
+TRL counted 2.26M loss-bearing completion tokens at the smaller budget (814 tokens/s) and 5.85M at the larger budget (830 tokens/s). verl counted 2.80M selected prompt **and** completion tokens (562 tokens/s). Those token rates use different units. The sample rates above divide selected responses by each run's training time.
 
 ### Attempt to match GRPO batch sizes
 
-We kept the TRL reference unchanged and targeted 80 responses per verl update, the nearest multiple of eight to TRL's observed mean. That would have yielded 8,000 responses over 100 updates, 1.47% above TRL's total. It would still leave differences in sequence lengths and packing.
+Before reducing TRL's budget, we kept the original TRL run as the reference and targeted 80 responses per verl update, the nearest multiple of eight to TRL's observed mean. That would have yielded 8,000 responses over 100 updates, 1.47% above TRL's total. It would still leave differences in sequence lengths and packing.
 
 | verl setting | Completed run | Follow-up target |
 |---|---:|---:|
@@ -73,13 +97,21 @@ We kept the TRL reference unchanged and targeted 80 responses per verl update, t
 
 We adjusted the queue settings to keep the target at 128 in-flight responses and the cap at 16 outstanding prompt groups. All three two-step smoke tests passed configuration validation but stopped making progress after Ray reported starting a local instance. No optimizer update ran. The final attempt matched all 237 Python package versions recorded in the successful environment. We could not isolate the cause or establish that batch size triggered the stall. **All verl GRPO measurements here come from the completed 32-response run.**
 
+## GPU memory
+
+![Peak GPU memory for SFT and GRPO by role, plus the smaller TRL run over time](curves/memory.png)
+
+[Peak memory](curves/memory.csv) is the highest sampled usage on any GPU in each role. Percentages use 143,771 MiB, the capacity reported by all eight H200s in the smaller TRL run. Earlier runs recorded peak MiB only, so their percentages assume the same capacity. The [one-second trace](trl/results/3648/memory.csv) is available only for TRL ~30.
+
+Both TRL budgets peaked at about 49% on the trainer GPUs. The rollout GPUs peaked at 95.4% for TRL ~30, 92.5% for verl and 98.1% for TRL ~79. These figures include vLLM's reserved KV cache, so they do not establish the minimum memory needed to run each recipe.
+
 ## Serving under load
 
 ![TAT-QA and GSM8K p95 time to first token, p95 inter-token latency and output throughput at four request concurrency levels](curves/serving.png)
 
 We served the base and each adapter on eight data-parallel vLLM replicas. Each request generated 256 tokens with EOS ignored. The [serving CSV](curves/serving.csv) includes p50 and p95 latency in milliseconds and aggregate output tokens/s. The four measured concurrency levels are spaced on a logarithmic axis.
 
-At 128 concurrent requests, the two TAT-QA adapters delivered 8,565 and 8,550 tokens/s. The GSM8K adapters delivered 7,885 and 7,959 tokens/s. Time to first token varied more: the TRL GSM8K adapter's p95 at concurrency 128 was 1,397 ms originally and 1,045 ms on replay. The plots use the original runs. These are fixed-length serving tests; they do not measure how long it takes to reach a correct answer.
+At 128 concurrent requests, the two TAT-QA adapters delivered 8,565 and 8,550 tokens/s. On GSM8K the smaller TRL adapter delivered 8,262 tokens/s, with a higher p95 time to first token (2,425 ms) than verl (7,959 tokens/s, 745 ms) or the larger TRL adapter (7,885 tokens/s, 1,397 ms). The larger TRL adapter's p95 fell to 1,045 ms on replay. These single sweeps measure fixed-length serving, not time to a correct answer.
 
 ## HyperPod scope
 

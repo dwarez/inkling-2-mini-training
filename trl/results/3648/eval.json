@@ -1,0 +1,72 @@
+[
+  {
+    "accuracy": 94.31,
+    "legacy_accuracy": 96.74,
+    "missing_final_answer": 35,
+    "task": "gsm8k",
+    "split": "test",
+    "model": "adapter",
+    "reasoning_effort": "low",
+    "max_tokens": 2048,
+    "n": 1319,
+    "length_limited": 2
+  },
+  {
+    "bench": "adapter",
+    "task": "gsm8k",
+    "concurrency": 1,
+    "p50_ttft_ms": 54.0,
+    "p95_ttft_ms": 60.51,
+    "p50_itl_ms": 8.49,
+    "p95_itl_ms": 16.96,
+    "output_throughput": 114.34,
+    "request_throughput": 0.45
+  },
+  {
+    "bench": "adapter",
+    "task": "gsm8k",
+    "concurrency": 8,
+    "p50_ttft_ms": 87.11,
+    "p95_ttft_ms": 443.34,
+    "p50_itl_ms": 9.34,
+    "p95_itl_ms": 18.56,
+    "output_throughput": 808.72,
+    "request_throughput": 3.16
+  },
+  {
+    "bench": "adapter",
+    "task": "gsm8k",
+    "concurrency": 32,
+    "p50_ttft_ms": 293.62,
+    "p95_ttft_ms": 376.12,
+    "p50_itl_ms": 10.53,
+    "p95_itl_ms": 20.63,
+    "output_throughput": 2775.32,
+    "request_throughput": 10.84
+  },
+  {
+    "bench": "adapter",
+    "task": "gsm8k",
+    "concurrency": 128,
+    "p50_ttft_ms": 591.1,
+    "p95_ttft_ms": 2425.07,
+    "p50_itl_ms": 12.15,
+    "p95_itl_ms": 23.8,
+    "output_throughput": 8262.21,
+    "request_throughput": 32.27
+  },
+  {
+    "phase": "inference",
+    "peak_gpu_memory_mib": 127675,
+    "per_gpu_mib": {
+      "0": 127635,
+      "1": 127675,
+      "2": 127485,
+      "3": 127581,
+      "4": 127601,
+      "5": 127403,
+      "6": 127527,
+      "7": 127517
+    }
+  }
+]

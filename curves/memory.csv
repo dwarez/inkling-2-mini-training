@@ -1,0 +1,9 @@
+role,framework,peak_mib,reference_mib,pct
+SFT,TRL,95659,143771,66.5
+SFT,verl,59253,143771,41.2
+trainer,TRL ~30,70719,143771,49.2
+trainer,verl,66371,143771,46.2
+trainer,TRL ~79,70717,143771,49.2
+rollout,TRL ~30,137213,143771,95.4
+rollout,verl,132953,143771,92.5
+rollout,TRL ~79,141105,143771,98.1

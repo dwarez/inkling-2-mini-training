@@ -1,0 +1,23 @@
+{
+  "seconds": 2771.0,
+  "samples": 2973,
+  "mean_samples": 29.73,
+  "min_samples": 10,
+  "max_samples": 56,
+  "trained_tokens": 2255470.0,
+  "forward_tokens": 2355720.0,
+  "step_median_s": 24.79,
+  "wait_median_s": 20.0,
+  "oversize_warnings": 0,
+  "oversize_steps": 0,
+  "peak_mib": {
+    "0": 137213,
+    "1": 137213,
+    "2": 137213,
+    "3": 137213,
+    "4": 70719,
+    "5": 70719,
+    "6": 70719,
+    "7": 70719
+  }
+}
