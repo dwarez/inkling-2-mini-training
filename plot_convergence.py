@@ -2,10 +2,11 @@
 # requires-python = ">=3.12"
 # dependencies = ["matplotlib==3.11.2"]
 # ///
-"""Build the four reference curves from the downloaded experiment bundle."""
+"""Build training and serving curves from the downloaded experiment bundle."""
 
 import argparse
 import csv
+import json
 import re
 from pathlib import Path
 
@@ -41,7 +42,8 @@ def grpo_steps(root):
             step = int(row["step"])
             if step > 1:
                 elapsed += float(row[timer])
-            if framework == "TRL":
+            trl = framework == "TRL"
+            if trl:
                 samples = int(float(row["batch/samples_per_step"]))
             else:
                 length = float(row["prompt_length/mean"]) + float(
@@ -56,17 +58,64 @@ def grpo_steps(root):
                 "selected_reward": float(row[reward]),
                 "samples": samples,
                 "cumulative_samples": total,
+                "step_s": float(row[timer]) if row[timer] else None,
+                "rollout_s": float(
+                    row["perf/rollout_wait_s" if trl else "timing_s/gen"]
+                ),
+                "sync_s": float(
+                    row["perf/weight_sync_s" if trl else "timing_s/update_weights"]
+                ),
             }
 
 
-def export(path, rows, expected_steps):
+def serving_points(root):
+    (log,) = (root / "verl/logs").glob("sft-eval-*.log")
+    summary = json.loads((root / "verl/results/summary.json").read_text())
+    points = {}
+    for row in records(root / "trl/metrics/serving.csv"):
+        framework = "Base" if row["arm"] == "base" else "TRL"
+        points.setdefault((row["task"], framework), []).append(row)
+    for row in summary["evaluation"]["serving"]:
+        points.setdefault((row["task"], "verl"), []).append(row)
+    for line in log.read_text().splitlines():
+        if line.startswith('{"bench":'):
+            row = json.loads(line)
+            points.setdefault((row["task"], "verl"), []).append(row)
+
+    for task in ("tatqa", "gsm8k"):
+        for framework in ("Base", "TRL", "verl"):
+            series = sorted(
+                points[task, framework], key=lambda r: int(r["concurrency"])
+            )
+            if [int(r["concurrency"]) for r in series] != [1, 8, 32, 128]:
+                raise ValueError(f"Incomplete serving sweep for {task} {framework}")
+            for row in series:
+                yield {
+                    "framework": framework,
+                    "task": task,
+                    "concurrency": int(row["concurrency"]),
+                    **{
+                        key: float(row[key])
+                        for key in (
+                            "p50_ttft_ms",
+                            "p95_ttft_ms",
+                            "p50_itl_ms",
+                            "p95_itl_ms",
+                            "output_throughput",
+                        )
+                    },
+                }
+
+
+def check_steps(rows, expected_steps):
     for framework, expected in expected_steps.items():
         if [row["step"] for row in rows if row["framework"] == framework] != list(
             expected
         ):
-            raise ValueError(
-                f"Missing or duplicate {framework} records for {path.name}"
-            )
+            raise ValueError(f"Missing or duplicate {framework} steps")
+
+
+def export(path, rows):
     with path.open("w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=rows[0], lineterminator="\n")
         writer.writeheader()
@@ -80,13 +129,23 @@ def panel(ax, rows, title, x, y):
     ax.spines[:].set_color("#424943")
     ax.tick_params(colors="#c6cbc6", length=0, pad=7)
     ax.set_xlabel(
-        "Optimizer step" if x == "step" else "Minutes since first update",
+        {
+            "step": "Optimizer step",
+            "elapsed_s": "Minutes since first update",
+            "concurrency": "Concurrent requests",
+        }[x],
         color="#adb5ae",
         labelpad=8,
     )
-    for framework, color, marker in (("TRL", "#80bff0", "o"), ("verl", "#d5b866", "s")):
-        series = [r for r in rows if r["framework"] == framework]
-        xs = [r[x] if x == "step" else r[x] / 60 for r in series]
+    for framework, color, marker in (
+        ("Base", "#c6cbc6", "^"),
+        ("TRL", "#80bff0", "o"),
+        ("verl", "#d5b866", "s"),
+    ):
+        series = [r for r in rows if r["framework"] == framework and r[y] is not None]
+        if not series:
+            continue
+        xs = [r[x] / 60 if x == "elapsed_s" else r[x] for r in series]
         ax.plot(
             xs,
             [r[y] for r in series],
@@ -95,10 +154,42 @@ def panel(ax, rows, title, x, y):
             linewidth=1.35,
             marker=marker,
             markersize=4,
-            markevery=1 if len(series) == 20 else 10,
+            markevery=1 if len(series) <= 20 else 10,
+            linestyle="--" if framework == "Base" else "-",
         )
-    ax.set_xlim(left=0)
+    if x == "concurrency":
+        ax.set_xscale("log", base=2)
+        ax.set_xticks([1, 8, 32, 128], labels=["1", "8", "32", "128"])
+    else:
+        ax.set_xlim(left=0)
     ax.set_ylim(bottom=0, top=1 if y == "selected_reward" else None)
+
+
+def figure(path, title, panels):
+    height = len(panels) // 2
+    fig, axes = plt.subplots(height, 2, figsize=(13, 4 * height), facecolor="#0e100f")
+    fig.subplots_adjust(
+        left=0.075,
+        right=0.97,
+        top=1 - 0.28 / height,
+        bottom=0.19 / height,
+        hspace=0.45,
+        wspace=0.23,
+    )
+    for ax, args in zip(axes.flat, panels, strict=True):
+        panel(ax, *args)
+    fig.text(0.075, 1 - 0.12 / height, title, fontsize=16, color="#f0f2ef")
+    fig.legend(
+        *axes[0, 0].get_legend_handles_labels(),
+        loc="upper right",
+        bbox_to_anchor=(0.98, 1 - 0.034 / height),
+        ncols=3,
+        frameon=False,
+        labelcolor="#f0f2ef",
+        fontsize=12,
+    )
+    fig.savefig(path, dpi=140)
+    plt.close(fig)
 
 
 def main():
@@ -109,38 +200,56 @@ def main():
     args.output.mkdir(exist_ok=True, parents=True)
     sft = list(sft_loss(args.bundle))
     grpo = list(grpo_steps(args.bundle))
-    export(
-        args.output / "sft.csv", sft, {"TRL": range(5, 101, 5), "verl": range(1, 105)}
-    )
-    export(args.output / "grpo.csv", grpo, {f: range(1, 101) for f in ("TRL", "verl")})
+    serving = list(serving_points(args.bundle))
+    check_steps(sft, {"TRL": range(5, 101, 5), "verl": range(1, 105)})
+    check_steps(grpo, {f: range(1, 101) for f in ("TRL", "verl")})
+    export(args.output / "sft.csv", sft)
+    export(args.output / "grpo.csv", grpo)
+    export(args.output / "serving.csv", serving)
     plt.rcParams.update({"font.family": "DejaVu Sans Mono", "font.size": 10})
-    fig, axes = plt.subplots(2, 2, figsize=(13, 8), facecolor="#0e100f")
-    fig.subplots_adjust(
-        left=0.075, right=0.97, top=0.86, bottom=0.095, hspace=0.45, wspace=0.23
+    figure(
+        args.output / "convergence.png",
+        "Inkling 2 Mini training on 8× H200",
+        [
+            (sft, "TAT-QA SFT loss", "step", "loss"),
+            (grpo, "GSM8K selected reward", "step", "selected_reward"),
+            (grpo, "GSM8K selected reward", "elapsed_s", "selected_reward"),
+            (
+                grpo,
+                "GSM8K cumulative training samples",
+                "elapsed_s",
+                "cumulative_samples",
+            ),
+        ],
     )
-    panel(axes[0, 0], sft, "TAT-QA SFT loss", "step", "loss")
-    panel(axes[0, 1], grpo, "GSM8K selected reward", "step", "selected_reward")
-    panel(axes[1, 0], grpo, "GSM8K selected reward", "elapsed_s", "selected_reward")
-    panel(
-        axes[1, 1],
-        grpo,
-        "GSM8K cumulative training samples",
-        "elapsed_s",
-        "cumulative_samples",
+    figure(
+        args.output / "grpo.png",
+        "GSM8K GRPO batch size and timing",
+        [
+            (grpo, "Training samples per update", "step", "samples"),
+            (grpo, "Optimizer step (s)", "step", "step_s"),
+            (grpo, "Rollout wait / collection (s)", "step", "rollout_s"),
+            (grpo, "Adapter synchronization (s)", "step", "sync_s"),
+        ],
     )
-    fig.text(
-        0.075, 0.94, "Inkling 2 Mini training on 8× H200", fontsize=16, color="#f0f2ef"
+    figure(
+        args.output / "serving.png",
+        "Serving on 8× H200, 256 output tokens",
+        [
+            (
+                [r for r in serving if r["task"] == task],
+                f"{name}: {metric}",
+                "concurrency",
+                key,
+            )
+            for key, metric in (
+                ("p95_ttft_ms", "p95 time to first token (ms)"),
+                ("p95_itl_ms", "p95 inter-token latency (ms)"),
+                ("output_throughput", "output tokens/s"),
+            )
+            for task, name in (("tatqa", "TAT-QA"), ("gsm8k", "GSM8K"))
+        ],
     )
-    fig.legend(
-        *axes[0, 0].get_legend_handles_labels(),
-        loc="upper right",
-        bbox_to_anchor=(0.98, 0.983),
-        ncols=2,
-        frameon=False,
-        labelcolor="#f0f2ef",
-        fontsize=12,
-    )
-    fig.savefig(args.output / "convergence.png", dpi=140)
 
 
 if __name__ == "__main__":

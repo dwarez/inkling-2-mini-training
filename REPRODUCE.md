@@ -12,7 +12,7 @@ hf buckets sync hf://buckets/hf-dwarez/inkling-2-mini-trl-review ../inkling-refe
 uv run plot_convergence.py ../inkling-reference --output ../inkling-curves
 ```
 
-The plotter reads TRL's `metrics/{sft,grpo}_steps.csv`, verl's `results/train_steps.csv` and the verl SFT training log. It writes `convergence.png`, `sft.csv` and `grpo.csv` and checks the expected optimizer steps. [Curve definitions](README.md#training-curves) explain the time origin and reward populations.
+The plotter reads TRL's step and serving CSVs, verl's `results/train_steps.csv` and `results/summary.json`, and the two verl SFT logs. It checks the optimizer steps and all four serving loads for each task and model. The output contains `convergence.png`, `grpo.png`, `serving.png` and the corresponding data in `sft.csv`, `grpo.csv` and `serving.csv`. See [training curves](README.md#training-curves) for the time origin and reward populations.
 
 To regenerate the source metrics from the raw logs:
 
@@ -28,7 +28,7 @@ uv run --no-project python verl/collect_metrics.py \
   ../inkling-reference/verl/logs/train-*.log ../inkling-metrics/verl/results \
   --eval-log ../inkling-reference/verl/logs/eval-*.log
 mkdir -p ../inkling-metrics/verl/logs
-cp ../inkling-reference/verl/logs/sft-train-*.log ../inkling-metrics/verl/logs/
+cp ../inkling-reference/verl/logs/sft-*.log ../inkling-metrics/verl/logs/
 uv run plot_convergence.py ../inkling-metrics --output ../inkling-curves-from-logs
 ```
 
@@ -67,7 +67,7 @@ env MAX_STEPS=100 ADAPTER_REPO=your-namespace/inkling-trl-grpo bash trl/run_asyn
 env MAX_STEPS=100 ADAPTER_REPO=your-namespace/inkling-verl-grpo bash verl/run.sh
 ```
 
-Training ends after upload. The original TRL jobs saved their adapters but failed during inline vLLM startup. The published scores came from separate evaluation jobs. Use the same two-stage procedure for both frameworks. See the [Ray startup limitation](README.md#reference-results) before rerunning verl GRPO.
+Training ends after upload. The original TRL jobs saved their adapters but failed during inline vLLM startup. The published scores came from separate evaluation jobs. Use the same two-stage procedure for both frameworks. See the [Ray startup limitation](README.md#attempt-to-match-grpo-batch-sizes) before rerunning verl GRPO.
 
 ## Follow a job and evaluate your own checkpoint
 
