@@ -1,0 +1,163 @@
+diff --git a/verl/trainer/sft_trainer.py b/verl/trainer/sft_trainer.py
+index 19dadcf..2428a0f 100644
+--- a/verl/trainer/sft_trainer.py
++++ b/verl/trainer/sft_trainer.py
+@@ -14,6 +14,7 @@
+ 
+ 
+ import os
++from time import perf_counter
+ from functools import partial
+ 
+ from tensordict.tensorclass import NonTensorData
+@@ -233,8 +234,11 @@ class SFTTrainer:
+         dp_rank = self.engine.get_data_parallel_rank()
+         dp_size = self.engine.get_data_parallel_size()
+ 
++        from verl.inkling_poc import is_inkling
++
++        keep_tail = is_inkling(self.model_config)
+         self.train_sampler = DistributedSampler(
+-            self.train_dataset, shuffle=True, num_replicas=dp_size, rank=dp_rank, drop_last=True
++            self.train_dataset, shuffle=True, num_replicas=dp_size, rank=dp_rank, drop_last=not keep_tail
+         )
+ 
+         self.global_batch_size = config.data.train_batch_size
+@@ -248,7 +252,7 @@ class SFTTrainer:
+             collate_fn=self.collate_fn,
+             num_workers=self.config.data.num_workers,
+             pin_memory=False,
+-            drop_last=True,
++            drop_last=not keep_tail,
+             pin_memory_device=device_name,
+         )
+ 
+@@ -382,7 +386,9 @@ class SFTTrainer:
+                 if global_step == self.start_profile_step:
+                     self.training_client.start_profile()
+                 # train for on batch
++                step_start = perf_counter()
+                 output = self.training_client.train_batch(data=data)
++                train_time += perf_counter() - step_start
+                 # SFT has one train_batch per step (no PPO-style mini-batch loop), so advancing
+                 # the profiler here is the per-step boundary; it also drives a torch.profiler
+                 # schedule when one is configured (its unit is one such training step).
+@@ -440,7 +446,12 @@ class SFTTrainer:
+ 
+                 if is_last_step or (self.save_freq > 0 and is_save_step):
+                     aggressive_empty_cache(force_sync=True)
+-                    self.ckpt_handler.save_checkpoint(step=global_step)
++                    from verl.inkling_poc import is_inkling, save_adapter
++
++                    if is_inkling(self.model_config):
++                        save_adapter(self.engine, os.path.join(self.config.trainer.default_local_dir, f"global_step_{global_step}"))
++                    else:
++                        self.ckpt_handler.save_checkpoint(step=global_step)
+ 
+                 if is_last_step:
+                     if is_logging:
+diff --git a/verl/workers/engine/fsdp/transformer_impl.py b/verl/workers/engine/fsdp/transformer_impl.py
+index c66b241..9b3ec1f 100644
+--- a/verl/workers/engine/fsdp/transformer_impl.py
++++ b/verl/workers/engine/fsdp/transformer_impl.py
+@@ -267,6 +267,9 @@ class FSDPEngine(BaseEngine):
+     def _build_module(self):
+         from verl.utils.tensor.model import get_hf_auto_model_class
+         from verl.utils.tensor.torch_dtypes import PrecisionType
++        from verl.inkling_poc import is_inkling
++
++        inkling = is_inkling(self.model_config)
+ 
+         torch_dtype = self.engine_config.model_dtype
+ 
+@@ -277,7 +280,7 @@ class FSDPEngine(BaseEngine):
+         torch_dtype = PrecisionType.to_dtype(torch_dtype)
+ 
+         init_context = get_init_weight_context_manager(
+-            use_meta_tensor=not self.model_config.hf_config.tie_word_embeddings, mesh=self.device_mesh
++            use_meta_tensor=not inkling and not self.model_config.hf_config.tie_word_embeddings, mesh=self.device_mesh
+         )
+ 
+         with init_context(), warnings.catch_warnings():
+@@ -291,6 +294,7 @@ class FSDPEngine(BaseEngine):
+                     torch_dtype=torch_dtype,
+                     config=self.model_config.hf_config,
+                     trust_remote_code=self.model_config.trust_remote_code,
++                    **({"device_map": {"": f"cuda:{get_device_id()}"}} if inkling else {}),
+                 )
+ 
+                 # Strip sub-modules listed in _verl_strip_modules (e.g.
+@@ -343,13 +347,17 @@ class FSDPEngine(BaseEngine):
+             )
+ 
+             # some parameters may not in torch_dtype
+-            module.to(torch_dtype)
++            if not inkling:
++                module.to(torch_dtype)
+ 
+             if self.model_config.enable_gradient_checkpointing:
+                 module.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+         return module
+ 
+     def _build_lora_module(self, module):
++        from verl.inkling_poc import is_inkling
++
++        inkling = is_inkling(self.model_config)
+         module.enable_input_require_grads()
+ 
+         lora_adapter_path = getattr(self.model_config, "lora_adapter_path", None)
+@@ -370,7 +378,7 @@ class FSDPEngine(BaseEngine):
+         else:
+             # Convert config to regular Python types before creating PEFT model
+             lora_config = {
+-                "task_type": TaskType.CAUSAL_LM,
++                "task_type": None if inkling else TaskType.CAUSAL_LM,
+                 "r": self.model_config.lora_rank,
+                 "lora_alpha": self.model_config.lora_alpha,
+                 "target_modules": convert_to_regular_types(self.model_config.target_modules),
+@@ -383,7 +391,7 @@ class FSDPEngine(BaseEngine):
+             # FSDP requires all params in a flat group to share dtype: cast a
+             # fp32 adapter to the bf16 base dtype only when they actually differ.
+             base_dtype = next((p.dtype for p in module.parameters() if not p.requires_grad), None)
+-            if base_dtype is not None:
++            if base_dtype is not None and not inkling:
+                 mismatched = [p for p in module.parameters() if p.requires_grad and p.dtype != base_dtype]
+                 if mismatched:
+                     logger.info(
+@@ -398,6 +406,9 @@ class FSDPEngine(BaseEngine):
+     def _build_fsdp_module(self, module):
+         # TODO(ziheng): need to improve
+         from torch.distributed.fsdp import CPUOffload, MixedPrecision
++        from verl.inkling_poc import is_inkling
++
++        inkling = is_inkling(self.model_config)
+ 
+         from verl.utils.tensor.torch_dtypes import PrecisionType
+ 
+@@ -413,7 +424,7 @@ class FSDPEngine(BaseEngine):
+ 
+         mixed_precision = MixedPrecision(param_dtype=param_dtype, reduce_dtype=reduce_dtype, buffer_dtype=buffer_dtype)
+ 
+-        self._autocast_dtype = param_dtype
++        self._autocast_dtype = torch.float32 if inkling else param_dtype
+         # fp16 training requires loss scaling to avoid gradient underflow. Mirror the pattern
+         # landed in #4036 for the legacy dp_actor path. bf16 / fp32 do not need a scaler.
+         if param_dtype == torch.float16:
+@@ -465,7 +476,7 @@ class FSDPEngine(BaseEngine):
+             # - critic: offload_policy
+             # - ref: CPUOffloadPolicy(pin_memory=True)
+             assert CPUOffloadPolicy is not None, "PyTorch version >= 2.4 is required for using fully_shard API (FSDP2)"
+-            mp_policy = MixedPrecisionPolicy(
++            mp_policy = MixedPrecisionPolicy() if inkling else MixedPrecisionPolicy(
+                 param_dtype=param_dtype, reduce_dtype=reduce_dtype, cast_forward_inputs=True
+             )
+             offload_policy = None
+@@ -1161,6 +1172,8 @@ class FSDPEngineWithLMHead(FSDPEngine):
+ 
+         multi_modal_inputs = extract_multi_modal_inputs(micro_batch.get("multi_modal_inputs", []))
+         input_ids = micro_batch["input_ids"]
++        if self.model_config.hf_config.model_type == "inkling2_loop" and input_ids.shape[0] != 1:
++            raise ValueError("Inkling recurrent layers require one sequence per verl microbatch.")
+         position_ids = micro_batch["position_ids"]
+         pass_packed_cu_seqlens = getattr(self, "pass_packed_cu_seqlens", False)
+ 

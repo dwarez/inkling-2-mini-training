@@ -1,0 +1,14 @@
+compute_environment: LOCAL_MACHINE
+distributed_type: FSDP
+fsdp_config:
+  fsdp_version: 2
+  fsdp_auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  # Inkling 2 Mini lists layer classes it does not contain in `_no_split_modules`, which accelerate cannot find: name
+  # the ones it has
+  fsdp_transformer_layer_cls_to_wrap: Inkling2LoopSlidingDecoderLayer,Inkling2LoopFullDecoderLayer,Inkling2LoopSlidingLoopDecoderLayer,Inkling2LoopFullLoopDecoderLayer,Inkling2VisionEncoderLayer
+  fsdp_cpu_ram_efficient_loading: false  # every rank loads the model on its GPU (fast), then shards it
+  fsdp_reshard_after_forward: true
+  fsdp_state_dict_type: FULL_STATE_DICT
+mixed_precision: 'no'  # see bf16=False in grpo_gsm8k_async.py
+num_machines: 1
+num_processes: 2

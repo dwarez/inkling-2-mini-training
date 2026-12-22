@@ -1,0 +1,8 @@
+torch==2.14.0+cu130
+transformers==5.25.1
+peft==0.22.0
+accelerate==1.16.0
+vllm==0.35.0rc1.dev499+gf07ca0633
+tensordict==0.14.3
+ray==2.61.0
+torchdata==0.11.0
